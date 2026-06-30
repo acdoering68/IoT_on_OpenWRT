@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Temperatur und Luftfeuchte ACD IoT</title>
+  <style>
+    body { font-family: sans-serif; }
+    #input { width: 100%; height: 150px; }
+    #canvas { border: 1px solid #333; }
+  </style>
+</head>
+<body onload="getDataAndDraw()">
+
+
+<canvas id="canvas" width="900" height="450"></canvas>
+
+<script>
+
+
+let sensordata = [];
+let mac2room  =  new Map();
+
+async function getSensorData() {
+  const url = "espsensors_res.txt";
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Response status: ${response.status}`);
+    }
+
+    console.log(response);
+    const resulttext =  await  response.text();
+    const lines = resulttext.split("\n");
+    lines.forEach(function (line) 
+    {
+       let parsedline = parseLine(line);
+       if (parsedline) {
+       sensordata.push(parsedline)
+       }
+    })
+  } catch (error) {
+    console.error(error.message);
+  }
+}
+
+
+async function getMac2Room() {
+  const url = "mac2room.txt";
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Response status: ${response.status}`);
+    }
+
+    result = await response.text();
+    console.log(result);
+    return result;
+  } catch (error) {
+    console.error(error.message);
+  }
+}
+
+
+function parseLine(line) {
+  line = line.trim();
+  if (!line) return null;
+
+  if (line.startsWith("New Data ")) {
+    line = line.substring("New Data ".length);
+  }
+
+  const m = line.match(/^(\d+)(.*)$/);
+  if (!m) return null;
+
+  const timestamp = Number(m[1]);
+  const query = m[2];
+
+  const parts = {};
+  query.split("&").forEach(item => {
+    const [k, v] = item.split("=");
+    parts[k] = v;
+  });
+
+  return {
+    timestamp,
+    temp: parseFloat(parts.temp),
+    hum: parseFloat(parts.hum),
+    mac: parts.mac
+  };
+}
+
+
+function getDataAndDraw(){
+
+getSensorData();
+getMac2Room();
+drawDiagram(sensordata);
+}
+
+
+
+
+function drawDiagram(data) {
+  const canvas = document.getElementById("canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const dl = data.length
+
+  if (data.length === 0) return;
+
+  // Group by MAC
+  const groups = {};
+  data.forEach(d => {
+    if (!groups[d.mac]) groups[d.mac] = [];
+    groups[d.mac].push(d);
+  });
+
+  // Sort each group by timestamp
+  Object.values(groups).forEach(arr => arr.sort((a,b) => a.timestamp - b.timestamp));
+
+  // Compute global min/max
+  const allTemps = data.map(d => d.temp);
+  const minVal = Math.min(...allTemps);
+  const maxVal = Math.max(...allTemps);
+
+  const padding = 50;
+  const w = canvas.width - 2 * padding;
+  const h = canvas.height - 2 * padding;
+
+  // Axes
+  ctx.strokeStyle = "#000";
+  ctx.beginPath();
+  ctx.moveTo(padding, padding);
+  ctx.lineTo(padding, padding + h);
+  ctx.lineTo(padding + w, padding + h);
+  ctx.stroke();
+
+  function yScale(v) {
+    return padding + h - ((v - minVal) / (maxVal - minVal || 1)) * h;
+  }
+
+  function xScale(i, count) {
+    return padding + (i / (count - 1 || 1)) * w;
+  }
+
+  // Color palette
+  const colors = [
+    "red", "blue", "green", "orange", "purple",
+    "brown", "magenta", "cyan", "black"
+  ];
+
+  let colorIndex = 0;
+
+  // Draw each MAC group
+  for (const mac in groups) {
+    const arr = groups[mac];
+    const color = colors[colorIndex++ % colors.length];
+
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+
+    arr.forEach((d, i) => {
+      const x = xScale(i, arr.length);
+      const y = yScale(d.temp);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+
+    ctx.stroke();
+
+    // Legend
+    ctx.fillStyle = color;
+    ctx.fillText(mac, padding + 10, padding + 20 + colorIndex * 15);
+  }
+}
+
+// document.getElementById("drawBtn").addEventListener("click", () => {
+//   const text = document.getElementById("input").value;
+//   const lines = text.split("\n");
+//   const data = lines.map(parseLine).filter(d => d);
+//   drawDiagram(data);
+// });
+</script>
+
+</body>
+</html>
